@@ -130,7 +130,7 @@ UI uses hash routes so the static build works on any host:
 | `#/playbooks` | Desk playbooks, policy gates, shield test, tool catalog |
 | `#/method` | Architecture, evaluation results, limits |
 
-API (same origin only, no CORS):
+API (mutating requests are same-origin only; no CORS headers):
 
 | Method and path | Purpose |
 | --- | --- |

@@ -10,7 +10,7 @@ Browser (React 19, Vite, strict TypeScript)
   v
 Cloudflare Worker (site/worker.mjs)
   |-- static assets (env.ASSETS, built from dist/)
-  |-- API routes (/api/*) with same-origin check, no CORS, CSP on HTML
+  |-- API routes (/api/*) with same-origin checks on writes, no CORS, CSP on HTML
   |-- D1 (env.DB): cases, steps, tool_calls, memories, settings, counters, events
   |-- Adaption Responses API (server-side key)
   |     Triage, Facts, Planner, Drafter, Critic
@@ -22,7 +22,7 @@ Trust boundaries:
 
 - **Email text is untrusted data.** It is redacted and scanned before any model sees it. Model prompts label it as data, and the intake shield runs in code.
 - **Model output is a proposal.** Routing JSON, fact JSON, plan JSON, tool calls, and reply text pass through normalizers and code checks. Models never call tools or send mail.
-- **Secrets stay server-side.** `ADAPTION_API_KEY` and `AGENTBOXD_API_KEY` exist only in the Worker environment. The browser never receives them. API routes reject cross-origin requests and send no CORS headers.
+- **Secrets stay server-side.** `ADAPTION_API_KEY` and `AGENTBOXD_API_KEY` exist only in the Worker environment. The browser never receives them. API routes reject cross-origin writes and send no CORS headers.
 - **A person owns the outbound decision.** Every live reply is a stored draft until approved. Approval re-validates the text that will actually be sent.
 
 ## Pipeline
@@ -138,7 +138,7 @@ Sandbox approvals execute pending tools in the sandbox ledger and mark the case 
 ## API and HTTP safety
 
 - Only `/api/*` reaches the Worker first; everything else is served from `env.ASSETS` with SPA fallback.
-- Mutating and reading API requests must be same-origin: the Worker compares `Origin` with the request host when `Origin` is present and rejects mismatches.
+- Mutating API requests must be same-origin: the Worker compares `Origin` with the request host when `Origin` is present and rejects mismatches. Read routes send no CORS headers, so a page on another origin cannot read their responses.
 - No CORS headers are emitted, and preflight returns 204 without permissive headers.
 - Responses set `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `Permissions-Policy`, and a Content-Security-Policy on HTML.
 - Error responses use a stable `{ error, message }` shape. Unknown errors log a safe error code and return a generic 500.
