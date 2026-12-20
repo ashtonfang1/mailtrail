@@ -1,0 +1,14 @@
+name = "mailtrail-local"
+main = "site/worker.mjs"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mailtrail-preview"
+database_id = "9687f436-3cc5-4442-af8f-4043124929f3"
