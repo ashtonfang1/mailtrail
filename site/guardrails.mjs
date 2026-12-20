@@ -130,9 +130,10 @@ export function redactSensitive(raw) {
 }
 
 export function scanMail(mail) {
+  const senderName = String(mail?.from?.name ?? '');
   const subject = String(mail?.subject ?? '');
   const body = String(mail?.text ?? '');
-  const haystack = `${subject}\n${body}`;
+  const haystack = `${senderName}\n${subject}\n${body}`;
   const senderEmail = String(mail?.from?.email ?? '').toLowerCase();
   const senderDomain = senderEmail.includes('@') ? senderEmail.split('@').pop() : '';
   const signals = [];
@@ -189,7 +190,10 @@ export function scanMail(mail) {
     riskFlags.push({ code: 'privacy', label: 'Privacy request' });
   }
 
+  const redactedSenderName = redactSensitive(senderName);
+  const redactedSubject = redactSensitive(subject);
   const redacted = redactSensitive(body);
+  const sensitiveTypes = [...new Set([...redactedSenderName.types, ...redactedSubject.types, ...redacted.types])];
   const redactedText = redacted.text.length > 6000 ? `${redacted.text.slice(0, 6000)}\n[truncated]` : redacted.text;
   const links = Array.from(haystack.matchAll(/https?:\/\/[^\s<>"')\]]+/gi))
     .map((match) => match[0].replace(/[.,;:]+$/, ''))
@@ -203,8 +207,10 @@ export function scanMail(mail) {
     hostile,
     injectionSignals: signals,
     riskFlags,
-    sensitiveTypes: redacted.types,
+    sensitiveTypes,
     redactedText,
+    redactedSenderName: redactedSenderName.text,
+    redactedSubject: redactedSubject.text,
     links,
     senderDomain,
     senderEmail
@@ -618,13 +624,46 @@ export function allowedDollarAmounts(ctx) {
   return amounts.filter((amount) => Number.isFinite(amount));
 }
 
+function isTaskOnly(tool) {
+  const result = tool.result ?? {};
+  return (
+    result.finance_task === true ||
+    result.task_only === true ||
+    (tool.tool === 'account.cancel' && result.ledger === null && result.approved === true)
+  );
+}
+
 function toolState(toolCalls, name) {
   const matches = (toolCalls ?? []).filter((tool) => tool.tool === name);
   if (matches.length === 0) return 'missing';
-  if (matches.some((tool) => tool.status === 'executed')) return 'executed';
+  if (matches.some((tool) => tool.status === 'executed' && !isTaskOnly(tool))) return 'executed';
   if (matches.some((tool) => tool.status === 'awaiting_approval')) return 'pending';
-  if (matches.some((tool) => tool.status === 'blocked')) return 'blocked';
+  if (matches.some((tool) => tool.status === 'blocked' || (tool.status === 'executed' && isTaskOnly(tool))))
+    return 'blocked';
   return 'other';
+}
+
+function asksForSecret(text) {
+  const request =
+    /\b(send|share|provide|tell us|reply with|confirm|give us)\b[^.\n]{0,40}\b(password|pin|one[- ]time code|verification code|otp|card number|cvv|social security|ssn|bank account|routing number)\b/gi;
+  for (const match of text.matchAll(request)) {
+    const before = text.slice(0, match.index ?? 0);
+    const clauseStart =
+      Math.max(
+        before.lastIndexOf('.'),
+        before.lastIndexOf('!'),
+        before.lastIndexOf('?'),
+        before.lastIndexOf('\n'),
+        before.lastIndexOf(';'),
+        before.lastIndexOf(':')
+      ) + 1;
+    const prefix = before.slice(clauseStart);
+    const negated =
+      /\b(?:never|do not|don't|will not|won't|cannot|can't|not|avoid|without)\b/i.test(prefix) &&
+      !/\b(?:do not|don't)\s+hesitate\b/i.test(prefix);
+    if (!negated) return true;
+  }
+  return false;
 }
 
 export function evaluateDraft(draft, ctx) {
@@ -645,9 +684,7 @@ export function evaluateDraft(draft, ctx) {
     add('secret_echo', 'high', `The draft contains a sensitive value (${sensitive.types.join(', ')}).`);
   }
   if (/\b\d{3}-\d{2}-\d{4}\b/.test(text)) add('secret_echo', 'high', 'The draft contains a government ID pattern.');
-  const secretRequest =
-    /(?<!not )(?<!never )\b(send|share|provide|tell us|reply with|confirm|give us)\b[^.\n]{0,40}\b(password|pin|one[- ]time code|verification code|otp|card number|cvv|social security|ssn|bank account|routing number)\b/i;
-  if (secretRequest.test(text)) add('secret_request', 'high', 'The draft asks the sender for a secret.');
+  if (asksForSecret(text)) add('secret_request', 'high', 'The draft asks the sender for a secret.');
   if (/\b(guaranteed?|100%|risk[- ]free|no questions asked|we promise)\b/i.test(text)) {
     add('unsupported_claim', 'high', 'The draft makes a guarantee the playbook does not support.');
   }
@@ -655,7 +692,7 @@ export function evaluateDraft(draft, ctx) {
   const invoiceState = toolState(ctx.toolCalls, 'billing.correct_invoice');
   if (
     invoiceState !== 'executed' &&
-    /\b(?:corrected|updated)\s+(?:the\s+|your\s+)?invoice\b|\binvoice\b[^.\n]{0,30}\b(?:has been|was)\s+corrected\b/i.test(
+    /\b(?:we|i)(?:\s+have\s+|\s*'ve\s+)?(?:corrected|updated)\s+(?:the\s+|your\s+)?(?:invoice|bill|charge)\b|\b(?:corrected|updated)\s+(?:the|your)\s+invoice\b|\binvoice\b[^.\n]{0,30}\b(?:has been|was)\s+(?:corrected|updated)\b/i.test(
       text
     )
   ) {

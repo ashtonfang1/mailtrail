@@ -668,6 +668,10 @@ async function handleDecision(env, request, caseId, forcedDecision) {
   const claimed = await claimPending(db, caseId, decision === 'approve' ? 'sending' : 'rejecting', now);
   if (!claimed) throw httpError(409, 'not_pending', 'This case is not waiting for a human decision.');
   let sentOk = false;
+  let updatedTools = record.tools;
+  let toolsWithReply = record.tools;
+  let sentMessageId = null;
+  let finalCandidate = null;
   const release = async () => {
     await updateCaseFields(db, caseId, { approvalState: 'pending', updatedAt: new Date().toISOString() });
   };
@@ -694,8 +698,10 @@ async function handleDecision(env, request, caseId, forcedDecision) {
       await release();
       throw httpError(409, 'nothing_to_approve', 'This case has no draft or pending action to approve.');
     }
-    const updatedTools = approveToolCalls(record.tools, mode, now);
-    if (typeof body.text === 'string' && body.text.trim()) {
+    updatedTools = approveToolCalls(record.tools, mode, now);
+    toolsWithReply = updatedTools;
+    finalCandidate = candidate;
+    if (candidate) {
       const mail = { from: { name: c.from_name, email: c.from_email }, subject: c.subject, text: c.body };
       const playbookFacts = (PLAYBOOKS[c.desk]?.facts ?? []).join('\n');
       const evaluation = evaluateDraft(candidate, {
@@ -706,14 +712,12 @@ async function handleDecision(env, request, caseId, forcedDecision) {
       });
       if (!evaluation.ok) {
         await release();
-        throw httpError(422, 'draft_blocked', 'The edited reply did not pass the draft checks.', {
+        throw httpError(422, 'draft_blocked', 'The reply did not pass the draft checks.', {
           issues: evaluation.issues
         });
       }
     }
 
-    let toolsWithReply = updatedTools;
-    let sentMessageId = null;
     if (mode === 'live') {
       if (candidate && c.external_id) {
         const sentToday = await getCounter(db, todayKey('live_sent'));
@@ -817,7 +821,50 @@ async function handleDecision(env, request, caseId, forcedDecision) {
     }
     return jsonResponse({ case: await getCase(db, caseId) });
   } catch (error) {
-    if (!sentOk) {
+    if (sentOk) {
+      // The reply already left through Agentboxd. A bookkeeping failure must not leave the case stuck in sending.
+      try {
+        if (!toolsWithReply.some((tool) => tool.tool === 'agentboxd.reply')) {
+          toolsWithReply = [
+            ...updatedTools,
+            {
+              seq: (record.tools.at(-1)?.seq ?? updatedTools.length) + 1,
+              tool: 'agentboxd.reply',
+              scope: 'Agentboxd',
+              status: 'executed',
+              gate: 'human',
+              rule: 'G2',
+              args: { to: c.from_email, subject: c.reply_subject ?? `Re: ${c.subject}` },
+              reason: 'Live reply sent through Agentboxd after human approval.',
+              result: {
+                ok: true,
+                message_id: sentMessageId,
+                replied_labeled: false,
+                note: 'Reply sent through Agentboxd. Final bookkeeping was retried.'
+              },
+              created_at: now
+            }
+          ];
+        }
+        const finishedAt = new Date().toISOString();
+        await updateCaseFields(db, caseId, {
+          status: 'sent',
+          approvalState: 'approved',
+          approvedAt: now,
+          sentAt: finishedAt,
+          sentMessageId,
+          replyBody: finalCandidate,
+          replySubject: c.reply_subject ?? `Re: ${c.subject}`,
+          policyChecks: updatePolicyChecks(c.policy_checks, 'approve', mode, Boolean(finalCandidate)),
+          updatedAt: finishedAt
+        });
+        await replaceToolCalls(db, caseId, toolsWithReply, finishedAt);
+        await logEvent(db, 'case.approved', 'live reply sent through Agentboxd', caseId, finishedAt);
+        return jsonResponse({ case: await getCase(db, caseId) });
+      } catch (recoveryError) {
+        console.error('reply_finalize_failed', caseId, safeErrorCode(recoveryError));
+      }
+    } else {
       try {
         const fresh = await getCase(db, caseId);
         if (fresh?.case?.approval_state === 'sending' || fresh?.case?.approval_state === 'rejecting') await release();

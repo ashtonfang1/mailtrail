@@ -45,6 +45,8 @@ export function LiveView({ route }: { route: Route }) {
   const [actionError, setActionError] = useState<DecisionError | null>(null);
   const inFlight = useRef(false);
   const detailRequest = useRef(0);
+  const selectedIdRef = useRef(selectedId);
+  const busyRef = useRef(busy);
 
   useEffect(() => {
     if (route.caseId) {
@@ -76,6 +78,25 @@ export function LiveView({ route }: { route: Route }) {
     };
   }, []);
 
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
+
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+
+  const refreshDetail = useCallback(async () => {
+    const id = selectedIdRef.current;
+    if (!id || busyRef.current) return;
+    try {
+      const record = await api.getCase(id);
+      setDetail((previous) => (previous && previous.case.id === id ? record : previous));
+    } catch {
+      // Keep the current detail. The next sync or manual selection can retry.
+    }
+  }, []);
+
   const sync = useCallback(async () => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -90,6 +111,7 @@ export function LiveView({ route }: { route: Route }) {
       setSentToday(result.sentToday);
       setCapReached(result.capReached);
       setLastSyncedAt(new Date());
+      void refreshDetail();
       if (result.processed && result.processed > 0) {
         const queued = result.queued && result.queued > 0 ? ` ${result.queued} more waiting in the inbox.` : '';
         setLastNote(`New mail handled.${queued}`);
@@ -103,7 +125,7 @@ export function LiveView({ route }: { route: Route }) {
       setSyncing(false);
       setLoaded(true);
     }
-  }, []);
+  }, [refreshDetail]);
 
   useEffect(() => {
     sync();

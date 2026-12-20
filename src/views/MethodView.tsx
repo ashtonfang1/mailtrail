@@ -181,8 +181,8 @@ export function MethodView() {
               Anything the evidence check cannot find in the body is set to null and shown as repaired.
             </li>
             <li>
-              <strong>Planner</strong> proposes tool calls. It never executes them, sees the tool catalog, and gets one
-              chance to retry if its JSON is invalid.
+              <strong>Planner</strong> proposes tool calls. It never executes them, sees the tool catalog, and falls
+              back to a fixed plan if the call fails or its JSON is invalid.
             </li>
             <li>
               <strong>Draft and Review</strong> write and critique the reply. The reviewer can request one revision, and
@@ -201,8 +201,8 @@ export function MethodView() {
           </div>
           <ul className="plain-list">
             <li>
-              <strong>Intake shield</strong> reads raw email with fixed rules. Hostile instructions, lookalike billing
-              domains, and attempts to move data are quarantined before any model call.
+              <strong>Intake shield</strong> reads the sender name, subject, and body with fixed rules. Hostile
+              instructions, lookalike billing domains, and attempts to move data are quarantined before any model call.
             </li>
             <li>
               <strong>Evidence check</strong> drops any invoice ID, order ID, or amount that does not appear in the
@@ -365,7 +365,7 @@ export function MethodView() {
           </div>
           <pre className="code-block">{`npm install
 npm run dev       # Worker and UI on http://localhost:8787
-npm test          # unit tests with a mock model
+npm test          # unit tests, no network
 npm run eval      # labeled evaluation through Adaption`}</pre>
           <p className="field-hint">
             Copy <span className="mono">.env.example</span> to <span className="mono">.dev.vars</span> and add{' '}

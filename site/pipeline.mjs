@@ -177,7 +177,7 @@ async function runModelStep({ callModel, roleKey, system, user, maxTokens, tempe
   return { ok, output, errorCode, model, usage, latencyMs: Math.max(0, Date.now() - started) };
 }
 
-function makeModelStep({ seq, agentKey, title, res, okSummary, fallbackOutput }) {
+function makeModelStep({ seq, agentKey, title, res, okSummary }) {
   return {
     seq,
     agent_key: agentKey,
@@ -187,7 +187,7 @@ function makeModelStep({ seq, agentKey, title, res, okSummary, fallbackOutput })
     status: res.ok ? 'done' : 'fallback',
     title,
     summary: res.ok ? okSummary : `${fallbackReason(res.errorCode)}. Deterministic fallback completed this step.`,
-    output: fallbackOutput !== undefined ? res.output : res.output,
+    output: res.output,
     latency_ms: res.latencyMs,
     tokens_in: res.usage.input_tokens,
     tokens_out: res.usage.output_tokens,
@@ -207,7 +207,8 @@ function buildPolicyChecks({
   replyBody,
   modelMode,
   modelStats,
-  settings
+  settings,
+  escalated = false
 }) {
   const limit = Number(settings?.refund_limit ?? 25);
   const approvals = gated.filter((action) => action.gate.decision === 'approval').length;
@@ -230,7 +231,11 @@ function buildPolicyChecks({
     push(
       'G2',
       replyBody ? 'approval' : 'pass',
-      replyBody ? 'Live reply is a draft until a human approves it.' : 'No live reply drafted.'
+      replyBody
+        ? escalated
+          ? 'Escalated case: the draft stays internal and cannot be sent.'
+          : 'Live reply is a draft until a human approves it.'
+        : 'No live reply drafted.'
     );
   } else {
     push('G2', 'pass', replyBody ? 'Sandbox reply stays in the app. Nothing is sent.' : 'No reply drafted.');
@@ -239,6 +244,8 @@ function buildPolicyChecks({
   if (scan.hostile) push('G3', 'pass', 'No money or cancellation actions were allowed on quarantined mail.');
   else if (approvals > 0)
     push('G3', 'approval', `${approvals} action(s) queued for approval (refund limit ${formatMoney(limit)}).`);
+  else if (escalated && blocked > 0)
+    push('G3', 'pass', `${blocked} action(s) held because the case was escalated to a person.`);
   else push('G3', 'pass', `No action exceeded the ${formatMoney(limit)} refund limit or needed cancellation approval.`);
 
   if (scan.sensitiveTypes.length > 0) {
@@ -325,15 +332,51 @@ function finalizeRun(state) {
   if (needsHuman) status = 'escalated';
   else if (hasApproval) status = 'awaiting_approval';
   else if (mode === 'live' && replyBody) status = 'awaiting_approval';
+  const escalated = status === 'escalated';
+  const finalizedToolCalls = escalated
+    ? toolCalls.map((tool) =>
+        tool.status === 'awaiting_approval'
+          ? {
+              ...tool,
+              status: 'blocked',
+              gate: 'blocked',
+              result: {
+                ok: false,
+                pending: false,
+                blocked: true,
+                rule: tool.rule,
+                note: 'Blocked: the case was escalated to a person. Nothing was executed.'
+              }
+            }
+          : tool
+      )
+    : toolCalls;
+  const effectiveGated = escalated
+    ? gated.map((action, index) => {
+        const tool = finalizedToolCalls[index];
+        if (tool && tool.status === 'blocked' && action.gate.decision === 'approval') {
+          return {
+            ...action,
+            gate: {
+              decision: 'blocked',
+              rule: action.gate.rule,
+              note: 'Blocked because the case was escalated to a person.'
+            }
+          };
+        }
+        return action;
+      })
+    : gated;
   const approvalState = status === 'awaiting_approval' ? 'pending' : 'none';
   const { checks: policyChecks, gateSummary } = buildPolicyChecks({
     scan,
     route,
     factsWrap,
     plan,
-    gated,
-    toolCalls,
+    gated: effectiveGated,
+    toolCalls: finalizedToolCalls,
     mode,
+    escalated,
     critic,
     draftBlocked,
     draftBlockReason,
@@ -356,7 +399,7 @@ function finalizeRun(state) {
     costUsd += Number(step.cost_usd ?? 0);
   }
 
-  const memoriesToSave = toolCalls
+  const memoriesToSave = finalizedToolCalls
     .filter((tool) => tool.tool === 'memory.save' && tool.status === 'executed')
     .map((tool) => tool.result?.content)
     .filter((content) => typeof content === 'string' && content.trim());
@@ -388,7 +431,7 @@ function finalizeRun(state) {
     memory_notes: memories,
     final_issues: finalEval?.issues ?? [],
     steps,
-    tool_calls: toolCalls.map((tool, index) => ({ ...tool, seq: index + 1 })),
+    tool_calls: finalizedToolCalls.map((tool, index) => ({ ...tool, seq: index + 1 })),
     memories_to_save: memoriesToSave,
     latency_ms: Math.max(0, Date.now() - startedAt),
     tokens_in: tokensIn,

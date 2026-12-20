@@ -75,15 +75,16 @@ function StepItem({ step, last }: { step: Step; last: boolean }) {
   );
 }
 
-function ToolItem({ tool }: { tool: ToolCall }) {
+function ToolItem({ tool, isLive }: { tool: ToolCall; isLive: boolean }) {
   const note = tool.result && typeof tool.result.note === 'string' ? tool.result.note : '';
   const content = tool.result && typeof tool.result.content === 'string' ? tool.result.content : '';
+  const scope = isLive && tool.scope === 'Sandbox ledger' ? 'Live finance task' : tool.scope;
   return (
     <li className="tool-row">
       <div className="tool-head">
         <code className="tool-name">{tool.tool}</code>
         <Pill tone={verdictTone(tool.status)}>{verdictLabel(tool.status)}</Pill>
-        <span className="tool-scope">{tool.scope}</span>
+        <span className="tool-scope">{scope}</span>
         <span className="tool-gate mono">{toolGateLabel(tool)}</span>
       </div>
       {tool.reason ? <p className="tool-reason">{tool.reason}</p> : null}
@@ -216,8 +217,19 @@ export function CaseWorkspace({
         <div className="notice notice-bad" role="status">
           <ShieldIcon size={20} />
           <div>
-            <strong>{isLive ? 'Held for a human. No reply was sent.' : 'Escalated with no reply.'}</strong>
-            <p>{c.escalation_reason ?? 'A guardrail stopped the normal flow and routed this case to a person.'}</p>
+            <strong>
+              {hasDraft
+                ? isLive
+                  ? 'Held for a human. Draft stays internal.'
+                  : 'Escalated to a person. Draft stays internal.'
+                : isLive
+                  ? 'Held for a human. No reply was sent.'
+                  : 'Escalated with no reply.'}
+            </strong>
+            <p>
+              {c.escalation_reason ?? 'A guardrail stopped the normal flow and routed this case to a person.'}
+              {hasDraft ? ' This draft cannot be sent from the public demo.' : ''}
+            </p>
           </div>
         </div>
       ) : null}
@@ -306,7 +318,7 @@ export function CaseWorkspace({
         ) : (
           <p className="empty-inline">
             {c.status === 'escalated'
-              ? 'No reply was drafted. Quarantine actions only.'
+              ? 'No reply was drafted. This case is held for a person.'
               : c.status === 'rejected'
                 ? 'The draft was rejected and not sent.'
                 : 'No reply is attached to this case.'}
@@ -397,7 +409,11 @@ export function CaseWorkspace({
             ) : (
               <ul className="tool-list">
                 {record.tools.map((tool, index) => (
-                  <ToolItem key={`${tool.case_id ?? c.id}-${tool.seq}-${tool.tool}-${index}`} tool={tool} />
+                  <ToolItem
+                    key={`${tool.case_id ?? c.id}-${tool.seq}-${tool.tool}-${index}`}
+                    tool={tool}
+                    isLive={isLive}
+                  />
                 ))}
               </ul>
             )}

@@ -21,7 +21,7 @@ Video walkthrough: [YouTube (Unlisted, 1440p)](https://youtu.be/Wrq3oC8mvXs) and
 - **A real inbox.** Live mail goes to `mailtrail@homingbox.net` through the Agentboxd API. Mailtrail reads it, labels it, writes a memory note about the case, and sends an approved reply from that inbox.
 - **Real model calls.** Triage, Facts, Planner, Drafter, and Critic run on Adaption's Responses API. Model names and reasoning settings are listed in [site/samples.mjs](site/samples.mjs) and on the Playbooks page.
 - **A real policy gate.** Models propose. Code enforces refund limits, desk permissions, verified facts, secret redaction, approval requirements, and draft claims.
-- **A real approval step.** A live reply is stored as a draft. Nothing is sent until a person clicks Approve. Approving claims the case first, checks the edited draft again, and sends with an idempotency key tied to the exact reply text. Sending adds the `mailtrail:replied` label to the original message.
+- **A real approval step.** A live reply is stored as a draft. Nothing is sent until a person clicks Approve. Approving claims the case first, checks the exact draft again (even when unchanged), and sends with an idempotency key tied to the exact reply text. Sending adds the `mailtrail:replied` label to the original message.
 - **A labeled sandbox.** The Northstar Coffee workspace is fictional. Its six sample emails are synthetic and marked as such. Refunds and invoice corrections in the sandbox write to a sandbox ledger, not to any payment system. In the live inbox, money and cancellation tools record follow-up tasks for a person and never move money.
 
 ## What a visitor can do
@@ -35,14 +35,14 @@ No sign-in is required for the public demo, so every visitor shares one live inb
 
 ## How an email moves
 
-1. **Intake shield (code).** Redacts card numbers, government IDs, passwords, and one-time codes. Scans for instruction overrides, prompt exfiltration, data exfiltration, concealment, role changes, lookalike sender domains, and legal, security, or privacy risk. Hostile mail skips every model call.
+1. **Intake shield (code).** Reads the sender name, subject, and body. Redacts card numbers, government IDs, passwords, and one-time codes from all three before any model sees them. Scans for instruction overrides, prompt exfiltration, data exfiltration, concealment, role changes, lookalike sender domains, and legal, security, or privacy risk. Hostile mail skips every model call.
 2. **Triage and Facts (parallel model calls).** Triage picks intent, desk, urgency, and sentiment. Facts pulls invoice IDs, order IDs, amounts, seats, and deadlines. Code then checks each fact against the email body and sets unsupported values to null (shown as repaired).
 3. **Memory recall.** Saved workspace memories for the sender are loaded as context.
 4. **Planner (model call, then code).** The planner proposes a short plan and tool calls. Code normalizes the plan, computes missing critical facts, and builds a deterministic fallback plan.
 5. **Policy gate and tools (code).** Each action becomes auto, approval, or blocked under gates G1 to G8. Allowed actions run against the sandbox ledger or record live follow-up tasks.
 6. **Drafter and Critic (model calls).** The drafter writes a reply from the playbook, verified facts, tool results, and memories. The critic reviews it. Code then runs `evaluateDraft` on the text.
 7. **One revision at most.** If the critic or code finds a high-severity issue, the drafter gets one revision. A draft that still fails is escalated with no reply.
-8. **Human decision.** Ready sandbox cases show the reply for inspection. Cases that need approval show Approve and Reject. Live cases add a real send after approval.
+8. **Human decision.** Ready sandbox cases show the reply for inspection. Cases that need approval show Approve and Reject. Live cases add a real send after approval. Escalated cases have no approval controls: any pending action is marked blocked and any draft stays internal.
 
 If a model call fails, times out, or returns unusable output, a fixed playbook template finishes that step and the trail marks it as a fallback. A run that used any fallback says so.
 
@@ -76,7 +76,7 @@ Recorded run on December 20, 2026 with live Adaption calls (`npm run eval`):
 
 The full case-by-case output is in [public/eval-results.json](public/eval-results.json) and on the Method page. `npm run eval:mock` runs the same cases through the deterministic fallback with no model calls. The page labels that mode and does not present it as live model quality.
 
-Unit tests (`npm test`) cover redaction, the injection scanner, risk flags, fact repair, draft validation, the policy gate, hostile-mail model skipping, fallback routing, approvals, and fallback on model errors.
+Unit tests (`npm test`) cover redaction and header scanning, the injection scanner, risk flags, fact repair, draft validation and negated secret warnings, the policy gate, hostile-mail model skipping, fallback routing, approvals, live task scopes and claims, escalated pending actions, and fallback on model errors.
 
 These numbers come from one run of 17 synthetic cases. They are not a benchmark of every possible email, and model output can vary between runs.
 
@@ -84,7 +84,8 @@ These numbers come from one run of 17 synthetic cases. They are not a benchmark 
 
 - The public demo is capped at **30 live messages processed per day**, **12 live replies sent per day**, and **200 sandbox re-runs per day**. Shared across all visitors.
 - Live sync handles **one new message per request** and takes the newest unseen eligible message first. `agentboxd:welcome` system mail, auto-replies, and messages already labeled `mailtrail:replied` are skipped.
-- Live money and cancellation tools **never move money and never cancel an account**. They record a follow-up task for a person. There is no billing system connected.
+- Live money and cancellation tools **never move money and never cancel an account**. They record a follow-up task for a person. There is no billing system connected. Live rows are labeled `Live finance task` or `Live cancellation task`, and draft checks do not treat those tasks as completed actions.
+- When a case is escalated for any reason, any pending action becomes blocked and any draft stays internal. Escalated cases cannot be approved or sent.
 - Sandbox money tools write to an explicitly labeled sandbox ledger stored in D1.
 - The live inbox is a single shared inbox (`mailtrail@homingbox.net`). Anyone with the link can send mail to it.
 - Only one model backend is wired: Adaption. There is no second live model provider.
@@ -110,7 +111,7 @@ Open `http://localhost:8787`. The first request creates the D1 tables. Open the 
 Other commands:
 
 ```bash
-npm test           # 14 unit tests, no network
+npm test           # 18 unit tests, no network
 npm run typecheck  # strict TypeScript
 npm run lint       # Biome
 npm run build      # Vite production build into dist/

@@ -169,21 +169,21 @@ export const TOOL_CATALOG = [
   {
     name: 'billing.correct_invoice',
     desk: 'Billing',
-    scope: 'Sandbox ledger',
+    scope: 'Sandbox ledger; live finance task',
     approval: 'Auto when the invoice ID and corrected total are verified in the email',
     description: 'Corrects an invoice to the plan price and applies the difference as a credit.'
   },
   {
     name: 'billing.credit',
     desk: 'Billing',
-    scope: 'Sandbox ledger',
+    scope: 'Sandbox ledger; live finance task',
     approval: 'Approval above the refund limit',
     description: 'Applies a credit to the next invoice. Live runs record a finance task instead of moving money.'
   },
   {
     name: 'billing.refund',
     desk: 'Billing',
-    scope: 'Sandbox ledger',
+    scope: 'Sandbox ledger; live finance task',
     approval: 'Approval above the refund limit',
     description: 'Logs a refund for an order. Live runs record a finance task instead of moving money.'
   },
@@ -204,7 +204,7 @@ export const TOOL_CATALOG = [
   {
     name: 'account.cancel',
     desk: 'Success',
-    scope: 'Approval',
+    scope: 'Approval; live cancellation task',
     approval: 'Human approval required',
     description: 'Records a cancellation request. A human confirms it before any account changes.'
   },

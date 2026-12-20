@@ -23,7 +23,7 @@ Trust boundaries:
 - **Email text is untrusted data.** It is redacted and scanned before any model sees it. Model prompts label it as data, and the intake shield runs in code.
 - **Model output is a proposal.** Routing JSON, fact JSON, plan JSON, tool calls, and reply text pass through normalizers and code checks. Models never call tools or send mail.
 - **Secrets stay server-side.** `ADAPTION_API_KEY` and `AGENTBOXD_API_KEY` exist only in the Worker environment. The browser never receives them. API routes reject cross-origin writes and send no CORS headers.
-- **A person owns the outbound decision.** Every live reply is a stored draft until approved. Approval re-validates the text that will actually be sent.
+- **A person owns the outbound decision.** Every live reply is a stored draft until approved. Approval re-validates the exact text that will be sent, including drafts that were not edited.
 
 ## Pipeline
 
@@ -31,7 +31,7 @@ Trust boundaries:
 
 | Stage | Kind | Model | Output |
 | --- | --- | --- | --- |
-| Intake | Code | none | Redacted text, sensitive types, links, injection signals, risk flags, hostile flag |
+| Intake | Code | none | Redacted sender name, subject, and text, sensitive types, links, injection signals, risk flags, hostile flag |
 | Triage | Model, parallel with Facts | qwen4-35b-a3b | Intent, desk, urgency, sentiment, summary, confidence, escalation flags |
 | Facts | Model, parallel with Triage | gemma-4-26b-a4b-it | Invoice ID, order ID, amount, expected amount, currency, product, quantity, deadline, requested action |
 | Memory | Code | none | Recalled workspace memories for the sender |
@@ -45,6 +45,10 @@ Trust boundaries:
 
 Reasoning settings per role are defined in `site/samples.mjs` (`MODEL_ROLES`) and passed to Adaption. The client sends instructions, input, max output tokens, temperature, and reasoning effort. It applies a per-call timeout, retries once on rate limits, server errors, or network failures, and returns a safe error code on failure. JSON replies are parsed loosely in code and normalized before use. Step rows record model, status (ok, fallback, skipped, blocked), tokens, cost, latency, and fallback reason.
 
+### Intake shield and redaction
+
+`scanMail` reads the sender display name, subject, and body together. Instruction overrides, exfiltration attempts, and lookalike payment domains are detected anywhere in those fields. `redactSensitive` runs on the display name and subject as well as the body before `emailBlock` builds prompts, and the redacted header fields go to every model role. Unsupported header values in subject, body, or tools are still discarded later by fact checks.
+
 ### Hostile mail path
 
 If `scanMail` marks a message hostile (instruction override, prompt exfiltration, data exfiltration, concealment, rule bypass, role override, or a lookalike domain in a payment context):
@@ -56,6 +60,10 @@ If `scanMail` marks a message hostile (instruction override, prompt exfiltration
 ### Risk flags
 
 Legal threats, chargebacks, account takeover language, data breach mentions, and privacy requests (GDPR, erasure) set `route.forced_escalation`. The gate then blocks every account tool and allows only escalation and tagging. Legal and privacy cases get no reply draft. Account security cases get an acknowledgment draft that stays internal because the case is escalated.
+
+### Escalated cases
+
+When any rule escalates a case (hostile mail, risk flags, missing facts, a planner escalation, or a blocked final draft), the case status is `escalated` and `approval_state` is `none`. Any tool that was waiting for approval becomes a blocked row with `blocked: true`, so the API cannot approve it and the UI shows no approval controls. A valid draft on an escalated case stays internal and cannot be sent. The policy check notes that the action was held because the case was escalated.
 
 ### Missing critical facts
 
@@ -87,8 +95,8 @@ A model step falls back to deterministic code when the key is missing, the call 
 
 Execution differs by mode:
 
-- **Sandbox**: money tools write to the `sandbox_ledger` table in D1, with a reference like `SBX-CR-123`. Nothing leaves the app. `case.tag`, `memory.save`, and follow-up tasks are stored in D1.
-- **Live**: money and cancellation tools never call a billing system. They record a finance, cancellation, or success follow-up task in D1 and say so in the result note. After the pipeline, the Worker performs the live side effects that are allowed for that case: add Agentboxd labels, publish a memory note, and record those side effects as tool rows. The outbound reply is a separate row that exists only after approval.
+- **Sandbox**: money tools write to the `sandbox_ledger` table in D1, with a reference like `SBX-CR-123`. Nothing leaves the app. `case.tag`, `memory.save`, and follow-up tasks are stored in D1. Tool rows show the scope `Sandbox ledger` or `Approval`.
+- **Live**: money and cancellation tools never call a billing system. They record a finance, cancellation, or success follow-up task in D1 and say so in the result note. Their scope is `Live finance task` or `Live cancellation task`, and their results set `finance_task: true` or `task_only: true` so draft checks treat them as follow-up tasks rather than completed money movement. After the pipeline, the Worker performs the live side effects that are allowed for that case: add Agentboxd labels, publish a memory note, and record those side effects as tool rows. The outbound reply is a separate row that exists only after approval.
 
 `approveToolCalls` executes pending actions; `rejectToolCalls` marks them blocked with `rejected: true` and runs nothing.
 
@@ -128,8 +136,8 @@ Live mail is read through the Agentboxd API.
 `POST /api/cases/:id/approve` accepts `{ decision: "approve", text? }` (the `/reject` route maps to reject).
 
 - The Worker atomically claims the case only if it is `awaiting_approval` and `approval_state` is `pending`, setting it to `sending` or `rejecting`. A second concurrent request gets a conflict and cannot double-send.
-- For live cases, the approve path checks the daily send cap (12), validates the final text with `evaluateDraft`, and sends through the Agentboxd reply endpoint with `Idempotency-Key: mailtrail-reply-<caseId>-<contentHash>`. The key changes when the reply text changes, so an edited draft can send, while a retry of the same text stays idempotent.
-- On success the case becomes `sent`, `approval_state` becomes `approved`, the original message is labeled `mailtrail:replied`, and the reply is recorded as an `agentboxd.reply` tool row. On a send failure the case returns to `awaiting_approval` and a JSON error explains why (for example an Agentboxd rejection or the daily cap); nothing is sent.
+- For live cases, the approve path checks the daily send cap (12), always validates the exact final text with `evaluateDraft`, and sends through the Agentboxd reply endpoint with `Idempotency-Key: mailtrail-reply-<caseId>-<contentHash>`. The same check runs when a draft is unchanged, so an inaccurate draft cannot slip through because nobody edited it. The key changes when the reply text changes, while a retry of the same text stays idempotent.
+- On success the case becomes `sent`, `approval_state` becomes `approved`, the original message is labeled `mailtrail:replied`, and the reply is recorded as an `agentboxd.reply` tool row. If bookkeeping fails after Agentboxd accepts the reply, the Worker retries the final case update so the case does not stay in `sending`. On a send failure the case returns to `awaiting_approval` and a JSON error explains why (for example an Agentboxd rejection or the daily cap); nothing is sent.
 - Reject marks pending tools blocked with `rejected: true`, sets the case to `rejected`, and executes nothing.
 - Escalated cases have no approval button and cannot send a reply through this API.
 

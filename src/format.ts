@@ -133,7 +133,12 @@ export function formatDate(iso: string | null | undefined): string {
   if (!iso) return 'Not recorded';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return String(iso);
-  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(date);
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC'
+  }).format(date);
 }
 
 export function formatMs(ms: number | null | undefined): string {
@@ -210,10 +215,4 @@ export function displayValue(key: string, value: unknown): string {
 
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
-}
-
-export function shortAddress(email: string): string {
-  const at = email.lastIndexOf('@');
-  if (at <= 0) return email;
-  return `${email.slice(0, 1)}${'•'.repeat(3)}${email.slice(at)}`;
 }
