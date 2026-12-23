@@ -5,7 +5,7 @@
 Every email becomes a case with a visible trail: what the intake shield saw, what each model role proposed, which facts were checked, what the policy gate allowed, and what a person approved before anything left.
 
 Live demo: [mailtrail-6uk3xc.freebuff.site](https://mailtrail-6uk3xc.freebuff.site)
-Demo video: [YouTube](https://youtu.be/Wrq3oC8mvXs) · [demo/mailtrail-demo.mp4](demo/mailtrail-demo.mp4)
+Demo video: [YouTube](https://youtu.be/EyWiXK0H7Wk) · [demo/mailtrail-demo.mp4](demo/mailtrail-demo.mp4)
 
 ## Screenshots
 
