@@ -27,8 +27,8 @@ Demo video: [YouTube](https://youtu.be/ivgXXE6rys4) · [demo/mailtrail-demo.mp4]
 
 - **Desk:** open six synthetic cases, inspect every step and tool call, edit a pending reply, approve or reject it, change the refund limit, and re-run a case.
 - **Live inbox:** watch real mail arrive, or send a test email to `mailtrail@homingbox.net`.
-- **Playbooks:** read the desk rules, test the intake shield with your own text, and see which tools each desk may use.
-- **Method:** read the pipeline, the policy gates, and the recorded evaluation results.
+- **Playbooks:** set the refund limit, test the intake shield with your own text, and read the policy gates and the desk list.
+- **Method:** read the pipeline, the recorded evaluation results, the limits, and the source links.
 
 No sign-in is required for the public demo, so every visitor shares one live inbox and one daily cap.
 
@@ -118,8 +118,8 @@ npm run eval:mock  # same cases through deterministic fallback, no network
 | --- | --- |
 | `#/desk`, `#/desk/<caseId>` | Sandbox desk and open case |
 | `#/live`, `#/live/<caseId>` | Live inbox and open case |
-| `#/playbooks` | Desk rules, policy gates, shield test, tool catalog |
-| `#/method` | Architecture, evaluation results, limits |
+| `#/playbooks` | Refund limit, shield test, policy gates, desk list |
+| `#/method` | Pipeline, evaluation results, limits, source links |
 
 API (mutating requests are same-origin only): `GET /api/health`, `GET /api/desk`, `POST /api/seed`, `GET /api/cases/:id`, `POST /api/cases/:id/rerun`, `POST /api/cases/:id/approve`, `POST /api/cases/:id/reject`, `POST /api/live/sync`, `GET /api/playbooks`, `POST /api/settings`, `POST /api/guardrails/test`.
 
